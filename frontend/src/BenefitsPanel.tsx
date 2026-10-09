@@ -1,5 +1,5 @@
 import { getJson, money } from './api'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 type Status = 'hit' | 'partial' | 'missed' | 'in_progress'
 
@@ -75,10 +75,141 @@ function Bar({ used, cap }: { used: number; cap: number }) {
   )
 }
 
+function PeriodTable({
+  benefitId,
+  periods,
+  expanded,
+}: {
+  benefitId: string
+  periods: PeriodRow[]
+  expanded: boolean
+}) {
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [limit, setLimit] = useState<number | null>(null)
+  const bodyRef = useRef<HTMLTableSectionElement>(null)
+  const sorted = useMemo(
+    () => [...periods].sort((a, c) => (a.start < c.start ? 1 : a.start > c.start ? -1 : 0)),
+    [periods],
+  )
+  const clipped = sorted.length > 3
+
+  useLayoutEffect(() => {
+    if (!clipped || expanded) return
+    const body = bodyRef.current
+    if (!body) return
+    const rows = Array.from(body.children).filter(
+      (el): el is HTMLTableRowElement => el instanceof HTMLTableRowElement && !el.classList.contains('benefit-detail'),
+    )
+    const head = body.parentElement?.querySelector('thead')
+    const headH = head?.getBoundingClientRect().height ?? 0
+    const height = rows.slice(0, 3).reduce((sum, row) => sum + row.getBoundingClientRect().height, headH)
+    if (height > 0) setLimit(Math.ceil(height))
+  }, [clipped, expanded, sorted])
+
+  return (
+    <>
+      <div
+        className={`table-wrap period-window${expanded ? ' expanded' : ''}`}
+        style={clipped && !expanded ? { maxHeight: limit ?? 168 } : undefined}
+      >
+        <table>
+          <thead>
+            <tr>
+              <th>Period</th>
+              <th>Used / cap</th>
+              <th></th>
+              <th>Status</th>
+              <th>Eligible spend</th>
+            </tr>
+          </thead>
+          <tbody ref={bodyRef}>
+            {sorted.map((p) => {
+              const id = `${benefitId}:${p.id}`
+              const open = openId === id
+              return (
+                <Fragment key={id}>
+                  <tr
+                    className={p.matches.length ? 'clickable' : ''}
+                    onClick={() => p.matches.length && setOpenId(open ? null : id)}
+                  >
+                    <td>{p.label}</td>
+                    <td>
+                      {money(p.used)} / {money(p.cap)}
+                      {p.confidence !== 'posted' ? <small className="muted"> {p.confidence}</small> : null}
+                    </td>
+                    <td>
+                      <Bar used={p.used} cap={p.cap} />
+                    </td>
+                    <td className={`status-text status-${p.status}`}>{statusLabel(p.status)}</td>
+                    <td>{p.eligible_spend ? money(p.eligible_spend) : '—'}</td>
+                  </tr>
+                  {open && (
+                    <tr className="benefit-detail">
+                      <td colSpan={5}>
+                        {p.note && <p className="hint">{p.note}</p>}
+                        <ul className="match-list">
+                          {p.matches.map((m, i) => (
+                            <li key={`${m.date}-${m.description}-${i}`}>
+                              {m.date} · {m.kind} · {money(m.amount)} · {m.description}
+                            </li>
+                          ))}
+                        </ul>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )
+}
+
+function BenefitBlock({ benefit }: { benefit: BenefitRow }) {
+  const [expanded, setExpanded] = useState(false)
+  const clipped = benefit.periods.length > 3
+  return (
+    <div className="benefit-block">
+      <div className="benefit-title-row">
+        <div>
+          <h4>
+            {benefit.name}{' '}
+            <span className="muted">
+              {money(benefit.cap)}/{benefit.cadence}
+              {benefit.annual_cap != null ? ` · ${money(benefit.annual_cap)}/yr` : ''}
+            </span>
+          </h4>
+          <p className="hint">{benefit.notes}</p>
+        </div>
+        <div className="benefit-head-right">
+          <Bar used={benefit.totals.used} cap={benefit.totals.cap} />
+          <span className="muted">
+            {benefit.totals.hit} hit · {benefit.totals.partial} partial · {benefit.totals.missed} missed
+          </span>
+        </div>
+      </div>
+      {clipped && (
+        <div className="period-tools">
+          <button
+            type="button"
+            className="text-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? 'Collapse' : 'Show all'}
+          </button>
+        </div>
+      )}
+      <PeriodTable benefitId={benefit.id} periods={benefit.periods} expanded={expanded} />
+    </div>
+  )
+}
+
 export function BenefitsPanel() {
   const [data, setData] = useState<BenefitsReport | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [openId, setOpenId] = useState<string | null>(null)
   const [cardId, setCardId] = useState<string>('all')
 
   useEffect(() => {
@@ -137,16 +268,21 @@ export function BenefitsPanel() {
         </p>
       )}
 
-      <div className="card-head" style={{ marginBottom: '0.5rem' }}>
-        <h3>Cards</h3>
-        <select value={cardId} onChange={(e) => setCardId(e.target.value)}>
-          <option value="all">All cards</option>
-          {data.cards.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+      <div className="seg" role="tablist" aria-label="Cards">
+        <button type="button" className={cardId === 'all' ? 'active' : ''} aria-pressed={cardId === 'all'} onClick={() => setCardId('all')}>
+          All cards
+        </button>
+        {data.cards.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={cardId === c.id ? 'active' : ''}
+            aria-pressed={cardId === c.id}
+            onClick={() => setCardId(c.id)}
+          >
+            {c.name}
+          </button>
+        ))}
       </div>
 
       {cards.map((card) => (
@@ -170,83 +306,7 @@ export function BenefitsPanel() {
           <p className="hint">{card.notes}</p>
 
           {card.benefits.map((b) => (
-            <div key={b.id} className="benefit-block">
-              <div className="benefit-title-row">
-                <div>
-                  <h4>
-                    {b.name}{' '}
-                    <span className="muted">
-                      {money(b.cap)}/{b.cadence}
-                      {b.annual_cap != null ? ` · ${money(b.annual_cap)}/yr` : ''}
-                    </span>
-                  </h4>
-                  <p className="hint">{b.notes}</p>
-                </div>
-                <div className="benefit-head-right">
-                  <Bar used={b.totals.used} cap={b.totals.cap} />
-                  <span className="muted">
-                    {b.totals.hit} hit · {b.totals.partial} partial · {b.totals.missed} missed
-                  </span>
-                </div>
-              </div>
-
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Period</th>
-                      <th>Used / cap</th>
-                      <th></th>
-                      <th>Status</th>
-                      <th>Eligible spend</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...b.periods]
-                      .sort((a, c) => (a.start < c.start ? 1 : a.start > c.start ? -1 : 0))
-                      .map((p) => {
-                      const id = `${b.id}:${p.id}`
-                      const open = openId === id
-                      return (
-                        <Fragment key={id}>
-                          <tr
-                            className={p.matches.length ? 'clickable' : ''}
-                            onClick={() => p.matches.length && setOpenId(open ? null : id)}
-                          >
-                            <td>{p.label}</td>
-                            <td>
-                              {money(p.used)} / {money(p.cap)}
-                              {p.confidence !== 'posted' ? (
-                                <small className="muted"> {p.confidence}</small>
-                              ) : null}
-                            </td>
-                            <td>
-                              <Bar used={p.used} cap={p.cap} />
-                            </td>
-                            <td className={`status-text status-${p.status}`}>{statusLabel(p.status)}</td>
-                            <td>{p.eligible_spend ? money(p.eligible_spend) : '—'}</td>
-                          </tr>
-                          {open && (
-                            <tr className="benefit-detail">
-                              <td colSpan={5}>
-                                {p.note && <p className="hint">{p.note}</p>}
-                                <ul className="match-list">
-                                  {p.matches.map((m, i) => (
-                                    <li key={`${m.date}-${m.description}-${i}`}>
-                                      {m.date} · {m.kind} · {money(m.amount)} · {m.description}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+          <BenefitBlock key={b.id} benefit={b} />
           ))}
         </section>
       ))}

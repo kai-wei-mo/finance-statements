@@ -14,7 +14,7 @@ import {
   type TimePoint,
   type TxRow,
 } from './api'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 function mean(xs: number[]): number {
   if (!xs.length) return 0
@@ -28,7 +28,6 @@ function median(xs: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
 }
 
-/** Ordinary least-squares fit of y on x. */
 function linearFit(xs: number[], ys: number[]): { slope: number; intercept: number } | null {
   const n = xs.length
   if (n < 2) return null
@@ -44,22 +43,6 @@ function linearFit(xs: number[], ys: number[]): { slope: number; intercept: numb
   if (den === 0) return null
   const slope = num / den
   return { slope, intercept: my - slope * mx }
-}
-
-const DEFAULT_AVG_WINDOW = 3
-
-/** Focus = latest (or sidebar month); avg = three months before focus. */
-function defaultTrendSelection(months: string[], preferredFocus?: string) {
-  if (!months.length) {
-    return { focusMonth: '', avgWindow: [] as string[] }
-  }
-  const focusMonth =
-    preferredFocus && preferredFocus !== 'All months' && months.includes(preferredFocus)
-      ? preferredFocus
-      : months[months.length - 1]
-  const focusIdx = months.indexOf(focusMonth)
-  const avgWindow = months.slice(Math.max(0, focusIdx - DEFAULT_AVG_WINDOW), focusIdx)
-  return { focusMonth, avgWindow }
 }
 
 function useIsNarrow(maxWidth = 720): boolean {
@@ -84,6 +67,7 @@ function useQueryData<T>(path: string, deps: unknown[]): T | null {
       return
     }
     let cancelled = false
+    setData(null)
     getJson<T>(path)
       .then((d) => {
         if (!cancelled) setData(d)
@@ -100,13 +84,24 @@ function useQueryData<T>(path: string, deps: unknown[]): T | null {
   return data
 }
 
-export function Metrics({ filters }: { filters: FilterState }) {
+const PALETTE = ['#1e4d3a', '#3d6b58', '#8a5a12', '#a33b24', '#3d4f6f', '#6b5344', '#2f6f6a']
+
+const plotFont = { family: 'IBM Plex Sans, system-ui, sans-serif', color: '#6e675f', size: 12 }
+
+function prettyPeriod(value: string | null): string {
+  if (!value) return '—'
+  const match = /^(\d{4})-(\d{2})/.exec(value)
+  if (!match) return value
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, 1)
+  return d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+}
+
+function Metrics({ filters }: { filters: FilterState }) {
   const q = buildQuery(filters)
   const summary = useQueryData<Summary>(`/api/summary${q}`, [q])
-  const mom = useQueryData<Mom>(`/api/mom${buildQuery({ ...filters, month: 'All months' })}`, [
-    buildQuery({ ...filters, month: 'All months' }),
-  ])
-  if (!summary) return <div className="metrics">Loading…</div>
+  const mom = useQueryData<Mom>(`/api/mom${q}`, [q])
+  if (!summary) return <div className="card empty">Loading…</div>
+  const momReady = Boolean(mom?.prior_month)
   return (
     <div className="metrics">
       <div className="metric">
@@ -118,722 +113,578 @@ export function Metrics({ filters }: { filters: FilterState }) {
         <strong>{summary.transaction_count.toLocaleString()}</strong>
       </div>
       <div className="metric">
-        <span>Payroll income</span>
+        <span>Payroll</span>
         <strong>{money(summary.payroll_income)}</strong>
       </div>
       <div className="metric">
         <span>PnL</span>
         <strong className={summary.pnl >= 0 ? 'up' : 'down'}>{money(summary.pnl)}</strong>
       </div>
-      {mom && (
-        <div className="metric">
-          <span>MoM spend</span>
-          <strong className={(mom.delta ?? 0) > 0 ? 'down' : (mom.delta ?? 0) < 0 ? 'up' : ''}>
-            {money(mom.delta)} ({pct(mom.delta_pct)})
-          </strong>
-          <small>
-            {mom.prior_month ?? '—'} → {mom.current_month ?? '—'}
-          </small>
-        </div>
-      )}
+      <div className="metric">
+        <span>Vs prior month</span>
+        {momReady && mom ? (
+          <>
+            <strong className={(mom.delta ?? 0) > 0 ? 'down' : (mom.delta ?? 0) < 0 ? 'up' : ''}>
+              {money(mom.delta)} ({pct(mom.delta_pct)})
+            </strong>
+            <small>
+              {prettyPeriod(mom.prior_month)} → {prettyPeriod(mom.current_month)}
+            </small>
+          </>
+        ) : (
+          <>
+            <strong>—</strong>
+            <small>Needs two months in range</small>
+          </>
+        )}
+      </div>
     </div>
   )
 }
 
-export function OverviewPanel({
+function CategoryList({
   filters,
-  onDrillCategory,
+  onPick,
 }: {
   filters: FilterState
-  onDrillCategory: (category: string) => void
+  onPick: (category: string) => void
 }) {
   const q = buildQuery(filters)
-  const cats = useQueryData<{ rows: CategoryRow[] }>(`/api/by-category${q}`, [q])
-  const timeQ = buildQuery(filters, { bucket: 'M' })
-  const time = useQueryData<{ points: TimePoint[] }>(`/api/by-time${timeQ}`, [timeQ])
-  const cumQ = buildQuery(filters, { bucket: 'D' })
-  const cum = useQueryData<{ points: TimePoint[] }>(`/api/by-time${cumQ}`, [cumQ])
-
-  const rows = cats?.rows ?? []
-  const monthPoints = time?.points ?? []
-  const monthStats = useMemo(() => {
-    const amounts = (time?.points ?? []).map((p) => p.amount)
-    return { avg: mean(amounts), median: median(amounts) }
-  }, [time?.points])
-  const cumPoints = cum?.points ?? []
-  const cumFit = useMemo(() => {
-    const points = cum?.points ?? []
-    if (points.length < 2) return null
-    const xs = points.map((p) => new Date(p.date + 'T00:00:00').getTime() / 86_400_000)
-    const ys = points.map((p) => p.cumulative)
-    const fit = linearFit(xs, ys)
-    if (!fit) return null
-    const daysPerMonth = 365.25 / 12
-    return {
-      y: xs.map((x) => fit.intercept + fit.slope * x),
-      slopePerMonth: fit.slope * daysPerMonth,
-    }
-  }, [cum?.points])
-  const narrow = useIsNarrow()
-  const chartH = narrow ? 280 : 360
-  const cumH = narrow ? 220 : 280
-  const catMarginL = narrow ? 100 : 140
-
+  const data = useQueryData<{ rows: CategoryRow[] }>(`/api/by-category${q}`, [q])
+  const rows = data?.rows ?? []
+  const max = rows.reduce((m, r) => Math.max(m, r.amount), 0)
+  const sole =
+    filters.mode === 'include' && filters.selectedCategories.length === 1
+      ? filters.selectedCategories[0]
+      : null
   return (
-    <div className="panel-grid">
-      <div className="card">
-        <h3>Spend by category</h3>
-        <Plot
-          data={[
-            {
-              type: 'bar',
-              orientation: 'h',
-              y: rows.map((r) => r.category).reverse(),
-              x: rows.map((r) => r.amount).reverse(),
-              marker: { color: '#2a6f97' },
-            },
-          ]}
-          layout={{
-            margin: { l: catMarginL, r: 16, t: 10, b: 40 },
-            height: chartH,
-            xaxis: { title: 'Amount ($)' },
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-          onClick={(ev) => {
-            const label = ev.points?.[0]?.y
-            if (typeof label === 'string') onDrillCategory(label)
-          }}
-        />
+    <section className="card">
+      <div className="section-head">
+        <h2 className="kicker">Where it went</h2>
       </div>
-      <div className="card">
-        <div className="card-head">
-          <h3>Spend by month</h3>
-          {monthPoints.length > 0 && (
-            <span className="chart-note">
-              avg {money(monthStats.avg)} · med {money(monthStats.median)}
-            </span>
-          )}
+      {!data ? (
+        <p className="empty">Loading…</p>
+      ) : rows.length === 0 ? (
+        <p className="empty">Nothing in this range.</p>
+      ) : (
+        <div className="rank-list">
+          {rows.map((row) => (
+            <button
+              key={row.category}
+              type="button"
+              className={`rank-row${sole === row.category ? ' active' : ''}`}
+              onClick={() => onPick(row.category)}
+            >
+              <span className="rank-name">{row.category}</span>
+              <span className="rank-track" aria-hidden="true">
+                <span className="rank-fill" style={{ width: `${max ? (row.amount / max) * 100 : 0}%` }} />
+              </span>
+              <span className="rank-val">{money(row.amount)}</span>
+            </button>
+          ))}
         </div>
-        <Plot
-          data={[
-            {
-              type: 'bar',
-              name: 'Spend',
-              x: monthPoints.map((p) => p.date),
-              y: monthPoints.map((p) => p.amount),
-              marker: { color: '#3d8b6e' },
-            },
-            ...(monthPoints.length
-              ? [
-                  {
-                    type: 'scatter' as const,
-                    mode: 'lines' as const,
-                    name: 'Average',
-                    x: monthPoints.map((p) => p.date),
-                    y: monthPoints.map(() => monthStats.avg),
-                    line: { color: 'rgba(45, 55, 65, 0.4)', width: 1.5, dash: 'dot' as const },
-                    hovertemplate: `Avg %{y:$,.0f}<extra></extra>`,
-                    showlegend: false,
-                  },
-                  {
-                    type: 'scatter' as const,
-                    mode: 'lines' as const,
-                    name: 'Median',
-                    x: monthPoints.map((p) => p.date),
-                    y: monthPoints.map(() => monthStats.median),
-                    line: { color: 'rgba(90, 70, 40, 0.45)', width: 1.5, dash: 'dash' as const },
-                    hovertemplate: `Median %{y:$,.0f}<extra></extra>`,
-                    showlegend: false,
-                  },
-                ]
-              : []),
-          ]}
-          layout={{
-            margin: { l: 50, r: 16, t: 10, b: narrow ? 70 : 60 },
-            height: chartH,
-            xaxis: { tickangle: -35 },
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-            showlegend: false,
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-      <div className="card wide">
-        <div className="card-head">
-          <h3>Cumulative spend</h3>
-          {cumFit && (
-            <span className="chart-note">LOBF {money(cumFit.slopePerMonth)}/mo</span>
-          )}
-        </div>
-        <Plot
-          data={[
-            {
-              type: 'scatter',
-              mode: 'lines',
-              name: 'Cumulative',
-              x: cumPoints.map((p) => p.date),
-              y: cumPoints.map((p) => p.cumulative),
-              line: { color: '#1b4332', width: 2 },
-            },
-            ...(cumFit
-              ? [
-                  {
-                    type: 'scatter' as const,
-                    mode: 'lines' as const,
-                    name: 'LOBF',
-                    x: cumPoints.map((p) => p.date),
-                    y: cumFit.y,
-                    line: { color: 'rgba(45, 55, 65, 0.45)', width: 1.75, dash: 'dash' as const },
-                    hovertemplate: `LOBF %{y:$,.0f}<extra></extra>`,
-                  },
-                ]
-              : []),
-          ]}
-          layout={{
-            margin: { l: 56, r: 16, t: 10, b: 40 },
-            height: cumH,
-            yaxis: { title: 'Cumulative ($)' },
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-            showlegend: false,
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-    </div>
+      )}
+    </section>
   )
 }
 
-export function MerchantsPanel({
+type SeriesMode = 'month' | 'stack' | 'cumulative' | 'pace' | 'pnl'
+
+function TimeChart({ filters }: { filters: FilterState }) {
+  const singleMonth = filters.month !== 'All months'
+  const [series, setSeries] = useState<SeriesMode>(singleMonth ? 'pace' : 'month')
+  const [pace, setPace] = useState<'D' | 'W'>('D')
+  const narrow = useIsNarrow()
+
+  useEffect(() => {
+    setSeries(singleMonth ? 'pace' : 'month')
+  }, [singleMonth])
+
+  const monthQ = buildQuery(filters, { bucket: 'M' })
+  const months = useQueryData<{ points: TimePoint[] }>(series === 'month' ? `/api/by-time${monthQ}` : '', [series, monthQ])
+  const cumQ = buildQuery(filters, { bucket: 'D' })
+  const cumulative = useQueryData<{ points: TimePoint[] }>(series === 'cumulative' ? `/api/by-time${cumQ}` : '', [series, cumQ])
+  const paceQ = buildQuery(filters, { bucket: pace, rolling: pace === 'D' ? '7,30' : undefined })
+  const paceData = useQueryData<{ points: TimePoint[] }>(series === 'pace' ? `/api/by-time${paceQ}` : '', [series, paceQ])
+  const rangeFilters = { ...filters, month: 'All months' }
+  const stackQ = buildQuery(rangeFilters)
+  const stack = useQueryData<{ months: string[]; categories: string[]; series: Record<string, number[]> }>(
+    series === 'stack' ? `/api/overall/category-stack${stackQ}` : '',
+    [series, stackQ],
+  )
+  const pnl = useQueryData<{ rows: { week: string; cumulative_pnl: number }[] }>(
+    series === 'pnl' ? `/api/overall/weekly-pnl${stackQ}` : '',
+    [series, stackQ],
+  )
+
+  const monthPoints = months?.points ?? []
+  const monthStats = useMemo(() => {
+    const amounts = monthPoints.map((p) => p.amount)
+    return { avg: mean(amounts), median: median(amounts) }
+  }, [monthPoints])
+  const cumPoints = cumulative?.points ?? []
+  const cumFit = useMemo(() => {
+    if (cumPoints.length < 2) return null
+    const xs = cumPoints.map((p) => new Date(p.date + 'T00:00:00').getTime() / 86_400_000)
+    const ys = cumPoints.map((p) => p.cumulative)
+    const fit = linearFit(xs, ys)
+    if (!fit) return null
+    return {
+      y: xs.map((x) => fit.intercept + fit.slope * x),
+      slopePerMonth: fit.slope * (365.25 / 12),
+    }
+  }, [cumPoints])
+
+  const collapsed = useMemo(() => {
+    if (!stack) return null
+    const ranked = stack.categories
+      .map((c) => ({ c, t: (stack.series[c] ?? []).reduce((a, b) => a + b, 0) }))
+      .sort((a, b) => b.t - a.t)
+    const keep = ranked.slice(0, 6)
+    const rest = ranked.slice(6)
+    const seriesMap: Record<string, number[]> = {}
+    for (const item of keep) seriesMap[item.c] = stack.series[item.c]
+    if (rest.length) {
+      const other = Array(stack.months.length).fill(0) as number[]
+      for (const item of rest) {
+        stack.series[item.c].forEach((v, i) => {
+          other[i] += v
+        })
+      }
+      seriesMap.Other = other
+    }
+    return { months: stack.months, categories: Object.keys(seriesMap), series: seriesMap }
+  }, [stack])
+
+  const height = narrow ? 280 : 340
+  const layoutBase = {
+    height,
+    paper_bgcolor: 'transparent',
+    plot_bgcolor: 'transparent',
+    font: plotFont,
+    margin: { l: 52, r: 16, t: 8, b: series === 'stack' ? 88 : 48 },
+  }
+
+  let plot: ReactNode = null
+  if (series === 'month') {
+    plot = months ? (
+      <Plot
+        data={[
+          {
+            type: 'bar',
+            x: monthPoints.map((p) => p.date),
+            y: monthPoints.map((p) => p.amount),
+            marker: { color: '#1e4d3a' },
+            hovertemplate: '%{x}<br>$%{y:,.0f}<extra></extra>',
+          },
+          {
+            type: 'scatter',
+            mode: 'lines',
+            x: monthPoints.map((p) => p.date),
+            y: monthPoints.map(() => monthStats.avg),
+            line: { color: 'rgba(28,25,22,0.35)', width: 1.5, dash: 'dot' },
+            hovertemplate: 'Avg $%{y:,.0f}<extra></extra>',
+            showlegend: false,
+          },
+        ]}
+        layout={{ ...layoutBase, xaxis: { tickangle: -35 }, yaxis: { tickformat: '$,.0f', rangemode: 'tozero' }, showlegend: false }}
+        config={{ displayModeBar: false, responsive: true }}
+        useResizeHandler
+        style={{ width: '100%' }}
+      />
+    ) : (
+      <p className="empty">Loading…</p>
+    )
+  } else if (series === 'stack') {
+    plot = collapsed ? (
+      <Plot
+        data={collapsed.categories.map((cat, i) => ({
+          type: 'bar' as const,
+          name: cat,
+          x: collapsed.months,
+          y: collapsed.series[cat],
+          marker: { color: PALETTE[i % PALETTE.length] },
+          hovertemplate: `${cat}<br>$%{y:,.0f}<extra></extra>`,
+        }))}
+        layout={{
+          ...layoutBase,
+          barmode: 'stack',
+          xaxis: { tickangle: -35 },
+          yaxis: { tickformat: '$,.0f', rangemode: 'tozero' },
+          legend: { orientation: 'h', y: -0.35 },
+        }}
+        config={{ displayModeBar: false, responsive: true }}
+        useResizeHandler
+        style={{ width: '100%' }}
+      />
+    ) : (
+      <p className="empty">Loading…</p>
+    )
+  } else if (series === 'cumulative') {
+    plot = cumulative ? (
+      <Plot
+        data={[
+          {
+            type: 'scatter',
+            mode: 'lines',
+            x: cumPoints.map((p) => p.date),
+            y: cumPoints.map((p) => p.cumulative),
+            line: { color: '#1e4d3a', width: 2 },
+            hovertemplate: '%{x}<br>$%{y:,.0f}<extra></extra>',
+          },
+          ...(cumFit
+            ? [
+                {
+                  type: 'scatter' as const,
+                  mode: 'lines' as const,
+                  x: cumPoints.map((p) => p.date),
+                  y: cumFit.y,
+                  line: { color: 'rgba(28,25,22,0.4)', width: 1.5, dash: 'dash' as const },
+                  hovertemplate: 'Trend $%{y:,.0f}<extra></extra>',
+                },
+              ]
+            : []),
+        ]}
+        layout={{ ...layoutBase, yaxis: { tickformat: '$,.0f' }, showlegend: false }}
+        config={{ displayModeBar: false, responsive: true }}
+        useResizeHandler
+        style={{ width: '100%' }}
+      />
+    ) : (
+      <p className="empty">Loading…</p>
+    )
+  } else if (series === 'pace') {
+    const points = paceData?.points ?? []
+    plot = paceData ? (
+      <Plot
+        data={[
+          {
+            type: 'bar',
+            name: 'Spend',
+            x: points.map((p) => p.date),
+            y: points.map((p) => p.amount),
+            marker: { color: '#1e4d3a' },
+            hovertemplate: '%{x}<br>$%{y:,.0f}<extra></extra>',
+          },
+          ...(pace === 'D'
+            ? [
+                {
+                  type: 'scatter' as const,
+                  mode: 'lines' as const,
+                  name: '7-day',
+                  x: points.map((p) => p.date),
+                  y: points.map((p) => p.rolling_7 ?? null),
+                  line: { color: '#8a5a12', width: 1.5 },
+                },
+                {
+                  type: 'scatter' as const,
+                  mode: 'lines' as const,
+                  name: '30-day',
+                  x: points.map((p) => p.date),
+                  y: points.map((p) => p.rolling_30 ?? null),
+                  line: { color: '#a33b24', width: 1.5, dash: 'dot' as const },
+                },
+              ]
+            : []),
+        ]}
+        layout={{
+          ...layoutBase,
+          yaxis: { tickformat: '$,.0f', rangemode: 'tozero' },
+          legend: { orientation: 'h' as const, y: -0.2 },
+          showlegend: pace === 'D',
+        }}
+        config={{ displayModeBar: false, responsive: true }}
+        useResizeHandler
+        style={{ width: '100%' }}
+      />
+    ) : (
+      <p className="empty">Loading…</p>
+    )
+  } else {
+    const rows = pnl?.rows ?? []
+    plot = pnl ? (
+      <Plot
+        data={[
+          {
+            type: 'scatter',
+            mode: 'lines',
+            x: rows.map((r) => r.week),
+            y: rows.map((r) => r.cumulative_pnl),
+            line: { color: '#1e4d3a', width: 2 },
+            hovertemplate: '%{x}<br>$%{y:,.0f}<extra></extra>',
+          },
+        ]}
+        layout={{ ...layoutBase, yaxis: { tickformat: '$,.0f' }, showlegend: false }}
+        config={{ displayModeBar: false, responsive: true }}
+        useResizeHandler
+        style={{ width: '100%' }}
+      />
+    ) : (
+      <p className="empty">Loading…</p>
+    )
+  }
+
+  const note =
+    series === 'month' && monthPoints.length
+      ? `avg ${money(monthStats.avg)} · median ${money(monthStats.median)}`
+      : series === 'cumulative' && cumFit
+        ? `${money(cumFit.slopePerMonth)} / month`
+        : series === 'pnl'
+          ? 'Payroll minus spend, by week'
+          : null
+
+  return (
+    <section className="card">
+      <div className="section-head">
+        <h2 className="kicker">Over time</h2>
+        <div className="row-actions">
+          {series === 'pace' && (
+            <div className="seg" role="group" aria-label="Pace bucket">
+              <button type="button" className={pace === 'D' ? 'active' : ''} onClick={() => setPace('D')}>
+                Day
+              </button>
+              <button type="button" className={pace === 'W' ? 'active' : ''} onClick={() => setPace('W')}>
+                Week
+              </button>
+            </div>
+          )}
+          <div className="seg" role="group" aria-label="Chart">
+            {(
+              [
+                ['month', 'Monthly'],
+                ['stack', 'Mix'],
+                ['cumulative', 'Total'],
+                ['pace', 'Pace'],
+                ['pnl', 'Cash'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={series === id ? 'active' : ''}
+                aria-pressed={series === id}
+                onClick={() => setSeries(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {note && <p className="hint" style={{ marginBottom: '0.4rem' }}>{note}</p>}
+      {plot}
+    </section>
+  )
+}
+
+function MerchantTable({
   filters,
-  onDrillMerchant,
+  onPick,
 }: {
   filters: FilterState
-  onDrillMerchant: (merchant: string) => void
+  onPick: (merchant: string) => void
 }) {
   const q = buildQuery(filters, { limit: 40 })
   const data = useQueryData<{ rows: MerchantRow[] }>(`/api/by-merchant${q}`, [q])
-  const rows = data?.rows ?? []
   const [sort, setSort] = useState<'amount' | 'count' | 'avg'>('amount')
+  const [expanded, setExpanded] = useState(false)
+  const rows = data?.rows ?? []
   const sorted = [...rows].sort((a, b) => b[sort] - a[sort])
-  const narrow = useIsNarrow()
+  const shown = expanded ? sorted : sorted.slice(0, 8)
+  const max = shown.reduce((m, r) => Math.max(m, r.amount), 0)
 
   return (
-    <div className="panel-grid">
-      <div className="card">
-        <h3>Top merchants</h3>
-        <Plot
-          data={[
-            {
-              type: 'bar',
-              orientation: 'h',
-              y: sorted
-                .slice(0, 15)
-                .map((r) => {
-                  const max = narrow ? 18 : 28
-                  return r.merchant.length > max ? `${r.merchant.slice(0, max - 1)}…` : r.merchant
-                })
-                .reverse(),
-              x: sorted
-                .slice(0, 15)
-                .map((r) => r.amount)
-                .reverse(),
-              customdata: sorted
-                .slice(0, 15)
-                .map((r) => r.merchant)
-                .reverse(),
-              marker: { color: '#5c4d7a' },
-            },
-          ]}
-          layout={{
-            margin: { l: narrow ? 110 : 160, r: 16, t: 10, b: 40 },
-            height: narrow ? 360 : 420,
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-          onClick={(ev) => {
-            const full = ev.points?.[0]?.customdata
-            if (typeof full === 'string') onDrillMerchant(full)
-          }}
-        />
+    <section className="card">
+      <div className="section-head">
+        <h2 className="kicker">Merchants</h2>
+        <select className="input" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort merchants">
+          <option value="amount">By spend</option>
+          <option value="count">By count</option>
+          <option value="avg">By average</option>
+        </select>
       </div>
-      <div className="card">
-        <div className="card-head">
-          <h3>Merchant totals</h3>
-          <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
-            <option value="amount">Sort: spend</option>
-            <option value="count">Sort: count</option>
-            <option value="avg">Sort: avg</option>
-          </select>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Merchant</th>
-                <th>Spend</th>
-                <th>Count</th>
-                <th>Avg</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((r) => (
-                <tr key={r.merchant} className="clickable" onClick={() => onDrillMerchant(r.merchant)}>
-                  <td>{r.merchant}</td>
-                  <td>{money(r.amount)}</td>
-                  <td>{r.count}</td>
-                  <td>{money(r.avg)}</td>
+      {!data ? (
+        <p className="empty">Loading…</p>
+      ) : shown.length === 0 ? (
+        <p className="empty">Nothing in this range.</p>
+      ) : (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Merchant</th>
+                  <th className="num">Spend</th>
+                  <th className="num">Count</th>
+                  <th className="num">Avg</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+              </thead>
+              <tbody>
+                {shown.map((row) => (
+                  <tr key={row.merchant} className="clickable" onClick={() => onPick(row.merchant)}>
+                    <td className="merchant-cell">
+                      {row.merchant}
+                      <div className="rank-track" aria-hidden="true">
+                        <div className="rank-fill" style={{ width: `${max ? (row.amount / max) * 100 : 0}%` }} />
+                      </div>
+                    </td>
+                    <td className="num">{money(row.amount)}</td>
+                    <td className="num">{row.count}</td>
+                    <td className="num">{money(row.avg)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {sorted.length > 8 && (
+            <button type="button" className="tool-btn" style={{ marginTop: '0.7rem' }} onClick={() => setExpanded((v) => !v)}>
+              {expanded ? 'Show fewer' : `Show all ${sorted.length}`}
+            </button>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 
-export function TimePanel({ filters }: { filters: FilterState }) {
-  const q = buildQuery(filters, { bucket: filters.bucket, rolling: '7,30' })
-  const data = useQueryData<{ points: TimePoint[] }>(`/api/by-time${q}`, [q])
-  const points = data?.points ?? []
-  const traces = [
-    {
-      type: 'bar' as const,
-      name: 'Spend',
-      x: points.map((p) => p.date),
-      y: points.map((p) => p.amount),
-      marker: { color: '#2a6f97' },
-    },
-    {
-      type: 'scatter' as const,
-      mode: 'lines' as const,
-      name: 'Cumulative',
-      x: points.map((p) => p.date),
-      y: points.map((p) => p.cumulative),
-      yaxis: 'y2',
-      line: { color: '#1b4332' },
-    },
-    ...(filters.bucket === 'D'
-      ? [
-          {
-            type: 'scatter' as const,
-            mode: 'lines' as const,
-            name: '7d avg',
-            x: points.map((p) => p.date),
-            y: points.map((p) => p.rolling_7 ?? null),
-            line: { color: '#bc6c25', dash: 'dot' as const },
-          },
-          {
-            type: 'scatter' as const,
-            mode: 'lines' as const,
-            name: '30d avg',
-            x: points.map((p) => p.date),
-            y: points.map((p) => p.rolling_30 ?? null),
-            line: { color: '#9b2226', dash: 'dash' as const },
-          },
-        ]
-      : []),
-  ]
-  const narrow = useIsNarrow()
-  return (
-    <div className="card wide">
-      <h3>Time series ({filters.bucket})</h3>
-      <Plot
-        data={traces}
-        layout={{
-          margin: { l: 48, r: narrow ? 48 : 60, t: 10, b: 40 },
-          height: narrow ? 320 : 420,
-          yaxis: { title: 'Spend ($)' },
-          yaxis2: { title: 'Cumulative ($)', overlaying: 'y', side: 'right' },
-          legend: { orientation: 'h' },
-          paper_bgcolor: 'transparent',
-          plot_bgcolor: 'transparent',
-        }}
-        config={{ displayModeBar: false, responsive: true }}
-        style={{ width: '100%' }}
-      />
-    </div>
-  )
+function monthWindow(months: string[], focus: string, count: number): string[] {
+  const idx = months.indexOf(focus)
+  if (idx <= 0) return []
+  return months.slice(Math.max(0, idx - count), idx)
 }
 
-export function TrendsPanel({
+function Trends({
   meta,
   filters,
-  onDrillCategory,
+  onPick,
 }: {
   meta: Meta
   filters: FilterState
-  onDrillCategory: (category: string) => void
+  onPick: (category: string) => void
 }) {
   const months = meta.months
-  const defaults = useMemo(() => defaultTrendSelection(months, filters.month), [months, filters.month])
+  const preferred =
+    filters.month !== 'All months' && months.includes(filters.month) ? filters.month : (months[months.length - 1] ?? '')
+  const [focus, setFocus] = useState(preferred)
+  const [baseline, setBaseline] = useState<'3' | '6' | '1'>('3')
 
-  const [focusMonth, setFocusMonth] = useState(defaults.focusMonth)
-  const [avgWindow, setAvgWindow] = useState<string[]>(defaults.avgWindow)
-
-  // When available months / sidebar month hint change, re-seed defaults.
   useEffect(() => {
-    setFocusMonth(defaults.focusMonth)
-    setAvgWindow(defaults.avgWindow)
-  }, [defaults])
+    if (preferred) setFocus(preferred)
+  }, [preferred])
 
-  const applyFocusDefaults = (nextFocus: string) => {
-    const next = defaultTrendSelection(months, nextFocus)
-    setFocusMonth(next.focusMonth)
-    setAvgWindow(next.avgWindow)
-  }
-
-  const toggleAvgMonth = (m: string) => {
-    setAvgWindow((prev) => {
-      const set = new Set(prev)
-      if (set.has(m)) set.delete(m)
-      else set.add(m)
-      return months.filter((x) => set.has(x))
-    })
-  }
-
-  const base = { ...filters, month: 'All months' }
-  const q = buildQuery(base, {
-    focus_month: focusMonth || undefined,
-    avg_window: avgWindow.join(','),
-  })
-  const data = useQueryData<CategoryTrends>(`/api/category-trends${q}`, [q])
+  const window = monthWindow(months, focus, baseline === '6' ? 6 : baseline === '1' ? 1 : 3)
+  const q = buildQuery(
+    { ...filters, month: 'All months', start: '', end: '' },
+    { focus_month: focus || undefined, avg_window: window.join(',') },
+  )
+  const data = useQueryData<CategoryTrends>(focus ? `/api/category-trends${q}` : '', [q, focus])
+  const baselineLabel = baseline === '1' ? 'Previous month' : baseline === '6' ? 'Prior 6 months' : 'Prior 3 months'
 
   return (
-    <div className="card wide">
-      <div className="card-head">
-        <h3>Category trends</h3>
-        <button
-          type="button"
-          className="ghost"
-          onClick={() => {
-            const next = defaultTrendSelection(months, focusMonth || filters.month)
-            setFocusMonth(next.focusMonth)
-            setAvgWindow(next.avgWindow)
-          }}
-        >
-          Reset window
-        </button>
-      </div>
-
-      <div className="trend-controls">
-        <label className="inline-field">
-          <span>Focus</span>
-          <select value={focusMonth} onChange={(e) => applyFocusDefaults(e.target.value)}>
+    <section className="card">
+      <div className="section-head">
+        <h2 className="kicker">What changed</h2>
+        <div className="row-actions">
+          <select className="input" value={focus} aria-label="Focus month" onChange={(e) => setFocus(e.target.value)}>
             {months.map((m) => (
               <option key={m} value={m}>
                 {m}
               </option>
             ))}
           </select>
-        </label>
-        <div className="inline-field grow">
-          <span>Baseline months</span>
-          <div className="check-list flat">
-            {months.map((m) => {
-              const on = avgWindow.includes(m)
-              return (
-                <label key={m} className="check-item light">
-                  <input type="checkbox" checked={on} onChange={() => toggleAvgMonth(m)} />
-                  {m}
-                </label>
-              )
-            })}
-          </div>
+          <select
+            className="input"
+            value={baseline}
+            aria-label="Baseline"
+            onChange={(e) => setBaseline(e.target.value as typeof baseline)}
+          >
+            <option value="3">Prior 3 months</option>
+            <option value="6">Prior 6 months</option>
+            <option value="1">Previous month</option>
+          </select>
         </div>
       </div>
-
       {!data ? (
-        <p className="muted">Loading trends…</p>
+        <p className="empty">Loading…</p>
+      ) : data.rows.length === 0 ? (
+        <p className="empty">Nothing to compare.</p>
       ) : (
         <>
-          <p className="muted trend-summary">
-            {data.focus_month ?? '—'}
-            {data.avg_window.length
-              ? ` vs avg of ${data.avg_window.length}: ${data.avg_window.join(', ')}`
-              : ' · no baseline months'}
+          <p className="hint" style={{ marginBottom: '0.55rem' }}>
+            {data.focus_month ?? focus} against {baselineLabel.toLowerCase()}
+            {data.avg_window.length ? `: ${data.avg_window.join(', ')}` : ''}. Green is spending less.
           </p>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Category</th>
-                  <th>{data.focus_month ?? 'Focus'}</th>
-                  <th>Avg ({data.avg_months})</th>
-                  <th>vs avg</th>
+                  <th className="num">{data.focus_month ?? 'Focus'}</th>
+                  <th className="num">Baseline</th>
+                  <th className="num">Change</th>
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((r) => (
-                  <tr key={r.category} className="clickable" onClick={() => onDrillCategory(r.category)}>
-                    <td>{r.category}</td>
-                    <td>{money(r.current)}</td>
-                    <td>{r.avg === null ? '—' : money(r.avg)}</td>
-                    <td className={r.direction_avg === 'up' ? 'down' : r.direction_avg === 'down' ? 'up' : ''}>
-                      {r.vs_avg === null ? '—' : `${money(r.vs_avg)} (${pct(r.vs_avg_pct)})`}
+                {data.rows.map((row) => (
+                  <tr key={row.category} className="clickable" onClick={() => onPick(row.category)}>
+                    <td>{row.category}</td>
+                    <td className="num">{money(row.current)}</td>
+                    <td className="num">{row.avg === null ? '—' : money(row.avg)}</td>
+                    <td className={`num ${row.direction_avg === 'up' ? 'down' : row.direction_avg === 'down' ? 'up' : ''}`}>
+                      {row.vs_avg === null ? '—' : `${money(row.vs_avg)} (${pct(row.vs_avg_pct)})`}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="hint">
-            Green = spending down vs baseline; red = spending up. Click a row to drill into that category.
-            Changing Focus resets the baseline to the three months before Focus. Pick one baseline month
-            to compare against a single month.
-          </p>
         </>
       )}
-    </div>
+    </section>
   )
 }
 
-export function MonthlyPanel({ filters }: { filters: FilterState }) {
-  const month = filters.month !== 'All months' ? filters.month : null
-  const monthFilters = month ? filters : { ...filters, month: 'All months' }
-  // If all months, pick latest from meta via cumulative needing a month — require selection
-  const q = buildQuery(monthFilters)
-  const cats = useQueryData<{ rows: CategoryRow[] }>(`/api/by-category${q}`, [q])
-  const charges = useQueryData<{ rows: TxRow[] }>(`/api/largest-charges${q}&n=10`, [q])
-  const merchants = useQueryData<{ rows: MerchantRow[] }>(`/api/by-merchant${buildQuery(monthFilters, { limit: 10 })}`, [
-    buildQuery(monthFilters, { limit: 10 }),
-  ])
-  const mtdMonth = month
-  const mtd = useQueryData<{ points: TimePoint[] }>(
-    mtdMonth
-      ? `/api/cumulative-mtd${buildQuery({ ...filters, month: 'All months' }, { month: mtdMonth })}`
-      : '',
-    [mtdMonth, buildQuery(filters)],
-  )
-
-  if (!month) {
-    return (
-      <div className="card">
-        <p>Select a month in the sidebar to view the monthly detail suite (category pie, largest charges, top merchants, cumulative MTD).</p>
-      </div>
-    )
-  }
-
-  const catRows = cats?.rows ?? []
+function Largest({ filters, onPick }: { filters: FilterState; onPick: (merchant: string) => void }) {
+  const q = buildQuery(filters, { n: 8 })
+  const data = useQueryData<{ rows: TxRow[] }>(`/api/largest-charges${q}`, [q])
   return (
-    <div className="panel-grid">
-      <div className="card">
-        <h3>Spending by category — {month}</h3>
-        <Plot
-          data={[
-            {
-              type: 'pie',
-              labels: catRows.map((r) => r.category),
-              values: catRows.map((r) => r.amount),
-              hole: 0.35,
-              textinfo: 'label+percent',
-            },
-          ]}
-          layout={{ margin: { t: 10, b: 10, l: 10, r: 10 }, height: 360, paper_bgcolor: 'transparent' }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
+    <section className="card">
+      <div className="section-head">
+        <h2 className="kicker">Largest charges</h2>
       </div>
-      <div className="card">
-        <h3>Largest single charges</h3>
-        <Plot
-          data={[
-            {
-              type: 'bar',
-              orientation: 'h',
-              y: (charges?.rows ?? [])
-                .map((r) => `${r.date.slice(5)} ${r.description.slice(0, 24)}`)
-                .reverse(),
-              x: (charges?.rows ?? []).map((r) => r.amount).reverse(),
-              marker: { color: '#9b2226' },
-            },
-          ]}
-          layout={{
-            margin: { l: 160, r: 20, t: 10, b: 40 },
-            height: 360,
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-      <div className="card">
-        <h3>Top merchants</h3>
-        <Plot
-          data={[
-            {
-              type: 'bar',
-              orientation: 'h',
-              y: (merchants?.rows ?? [])
-                .map((r) => (r.merchant.length > 28 ? `${r.merchant.slice(0, 27)}…` : r.merchant))
-                .reverse(),
-              x: (merchants?.rows ?? []).map((r) => r.amount).reverse(),
-              marker: { color: '#3d8b6e' },
-            },
-          ]}
-          layout={{
-            margin: { l: 160, r: 20, t: 10, b: 40 },
-            height: 360,
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-      <div className="card">
-        <h3>Month-to-date cumulative</h3>
-        <Plot
-          data={[
-            {
-              type: 'scatter',
-              mode: 'lines+markers',
-              x: (mtd?.points ?? []).map((p) => p.date),
-              y: (mtd?.points ?? []).map((p) => p.cumulative),
-              fill: 'tozeroy',
-              line: { color: '#1b4332' },
-            },
-          ]}
-          layout={{
-            margin: { l: 50, r: 20, t: 10, b: 40 },
-            height: 360,
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-    </div>
+      {!data ? (
+        <p className="empty">Loading…</p>
+      ) : data.rows.length === 0 ? (
+        <p className="empty">Nothing in this range.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description</th>
+                <th>Category</th>
+                <th className="num">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row, i) => (
+                <tr key={`${row.date}-${row.description}-${i}`} className="clickable" onClick={() => onPick(row.description)}>
+                  <td>{row.date}</td>
+                  <td>{row.description}</td>
+                  <td>{row.category}</td>
+                  <td className="num">{money(row.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }
 
-export function ComparePanel({ filters }: { filters: FilterState }) {
-  const base = { ...filters, month: 'All months' }
-  const q = buildQuery(base)
-  const monthly = useQueryData<{ rows: { month: string; amount: number }[] }>(`/api/overall/monthly-totals${q}`, [q])
-  const stack = useQueryData<{
-    months: string[]
-    categories: string[]
-    series: Record<string, number[]>
-  }>(`/api/overall/category-stack${q}`, [q])
-  const pnl = useQueryData<{ rows: { week: string; cumulative_pnl: number }[] }>(`/api/overall/weekly-pnl${q}`, [q])
-  const top = useQueryData<{ rows: CategoryRow[] }>(`/api/overall/top-categories${q}`, [q])
-
-  const stackTraces =
-    stack?.categories.map((cat) => ({
-      type: 'bar' as const,
-      name: cat,
-      x: stack.months,
-      y: stack.series[cat],
-    })) ?? []
-
-  return (
-    <div className="panel-grid">
-      <div className="card">
-        <h3>Total spending by month</h3>
-        <Plot
-          data={[
-            {
-              type: 'bar',
-              x: (monthly?.rows ?? []).map((r) => r.month),
-              y: (monthly?.rows ?? []).map((r) => r.amount),
-              marker: { color: '#2a6f97' },
-            },
-          ]}
-          layout={{
-            margin: { l: 50, r: 20, t: 10, b: 60 },
-            height: 340,
-            xaxis: { tickangle: -35 },
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-      <div className="card">
-        <h3>Category stack by month</h3>
-        <Plot
-          data={stackTraces}
-          layout={{
-            barmode: 'stack',
-            margin: { l: 50, r: 20, t: 10, b: 60 },
-            height: 340,
-            xaxis: { tickangle: -35 },
-            legend: { orientation: 'h' },
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-      <div className="card">
-        <h3>Cumulative weekly PnL</h3>
-        <Plot
-          data={[
-            {
-              type: 'scatter',
-              mode: 'lines+markers',
-              x: (pnl?.rows ?? []).map((r) => r.week),
-              y: (pnl?.rows ?? []).map((r) => r.cumulative_pnl),
-              line: { color: '#1d3557' },
-            },
-          ]}
-          layout={{
-            margin: { l: 60, r: 20, t: 10, b: 40 },
-            height: 340,
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-      <div className="card">
-        <h3>Top categories (all time)</h3>
-        <Plot
-          data={[
-            {
-              type: 'bar',
-              orientation: 'h',
-              y: (top?.rows ?? []).map((r) => r.category).reverse(),
-              x: (top?.rows ?? []).map((r) => r.amount).reverse(),
-              marker: { color: '#bc6c25' },
-            },
-          ]}
-          layout={{
-            margin: { l: 140, r: 20, t: 10, b: 40 },
-            height: 340,
-            paper_bgcolor: 'transparent',
-            plot_bgcolor: 'transparent',
-          }}
-          config={{ displayModeBar: false, responsive: true }}
-          style={{ width: '100%' }}
-        />
-      </div>
-    </div>
-  )
-}
-
-function sameStrings(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false
-  const set = new Set(a)
-  return b.every((x) => set.has(x))
-}
-
-export function TransactionsPanel({
+export function SpendView({
   filters,
   meta,
   onChange,
@@ -842,35 +693,42 @@ export function TransactionsPanel({
   meta: Meta
   onChange: (next: Partial<FilterState>) => void
 }) {
+  const pickCategory = (category: string) => {
+    const already = filters.mode === 'include' && filters.selectedCategories.length === 1 && filters.selectedCategories[0] === category
+    onChange({
+      mode: 'include',
+      selectedCategories: already ? [...meta.categories] : [category],
+      merchant: null,
+    })
+  }
+  const pickMerchant = (merchant: string) => {
+    onChange({ merchant: filters.merchant === merchant ? null : merchant, q: '' })
+  }
+
+  return (
+    <>
+      <Metrics filters={filters} />
+      <div className="split">
+        <CategoryList filters={filters} onPick={pickCategory} />
+        <TimeChart filters={filters} />
+      </div>
+      <div className="split">
+        <MerchantTable filters={filters} onPick={pickMerchant} />
+        <Trends meta={meta} filters={filters} onPick={pickCategory} />
+      </div>
+      <Largest filters={filters} onPick={pickMerchant} />
+    </>
+  )
+}
+
+export function Activity({ filters }: { filters: FilterState }) {
   const [sort, setSort] = useState('date')
   const [ascending, setAscending] = useState(false)
   const q = buildQuery(filters, { limit: 500, sort, ascending })
   const data = useQueryData<{ total: number; rows: TxRow[] }>(`/api/transactions${q}`, [q])
-
-  const showingAllCategories =
-    filters.mode === 'include' &&
-    (filters.selectedCategories.length === 0 ||
-      sameStrings(filters.selectedCategories, meta.categories) ||
-      sameStrings(filters.selectedCategories, meta.default_categories))
-
-  const toggleCategory = (cat: string) => {
-    if (showingAllCategories) {
-      onChange({ mode: 'include', selectedCategories: [cat], merchant: null })
-      return
-    }
-    const set = new Set(filters.selectedCategories)
-    if (set.has(cat)) set.delete(cat)
-    else set.add(cat)
-    const next = [...set].sort()
-    onChange({
-      mode: 'include',
-      selectedCategories: next.length ? next : [...meta.default_categories],
-      merchant: null,
-    })
-  }
+  const rows = data?.rows ?? []
 
   const exportCsv = () => {
-    const rows = data?.rows ?? []
     const header = 'date,description,category,amount\n'
     const body = rows
       .map((r) => `${r.date},"${r.description.replace(/"/g, '""')}",${r.category},${r.amount}`)
@@ -885,90 +743,57 @@ export function TransactionsPanel({
   }
 
   return (
-    <div className="card wide">
-      <div className="card-head">
-        <h3>Transactions ({data?.total ?? 0})</h3>
+    <section className="card">
+      <div className="section-head">
+        <h2 className="kicker">Ledger {data ? `· ${data.total.toLocaleString()}` : ''}</h2>
         <div className="row-actions">
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-          >
+          <select className="input" value={sort} aria-label="Sort" onChange={(e) => setSort(e.target.value)}>
             <option value="date">Date</option>
             <option value="amount">Amount</option>
             <option value="category">Category</option>
             <option value="description">Description</option>
           </select>
-          <button type="button" onClick={() => setAscending((v) => !v)}>
-            {ascending ? 'Asc' : 'Desc'}
+          <button type="button" className="tool-btn" onClick={() => setAscending((v) => !v)}>
+            {ascending ? 'Ascending' : 'Descending'}
           </button>
-          <button type="button" onClick={exportCsv}>
-            Export CSV
+          <button type="button" className="tool-btn" onClick={exportCsv}>
+            Export
           </button>
         </div>
       </div>
-      <div className="tx-filters">
-        <label className="tx-search-field">
-          <span className="sr-only">Search by name</span>
-          <input
-            type="search"
-            className="tx-search"
-            placeholder="Search by name…"
-            value={filters.q}
-            onChange={(e) => onChange({ q: e.target.value, merchant: null })}
-          />
-        </label>
-        <div className="tx-cats" role="group" aria-label="Spend categories">
-          <button
-            type="button"
-            className={`tx-chip${showingAllCategories ? ' active' : ''}`}
-            onClick={() =>
-              onChange({
-                mode: 'include',
-                selectedCategories: [...meta.default_categories],
-                merchant: null,
-              })
-            }
-          >
-            All
-          </button>
-          {meta.categories.map((cat) => {
-            const on = !showingAllCategories && filters.selectedCategories.includes(cat)
-            return (
-              <button
-                key={cat}
-                type="button"
-                className={`tx-chip${on ? ' active' : ''}`}
-                aria-pressed={on}
-                onClick={() => toggleCategory(cat)}
-              >
-                {cat}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-      <div className="table-wrap tall">
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Description</th>
-              <th>Category</th>
-              <th>Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(data?.rows ?? []).map((r, i) => (
-              <tr key={`${r.date}-${r.description}-${i}`}>
-                <td>{r.date}</td>
-                <td>{r.description}</td>
-                <td>{r.category}</td>
-                <td>{money(r.amount)}</td>
+      {data && data.total > rows.length && (
+        <p className="hint" style={{ marginBottom: '0.55rem' }}>
+          Showing {rows.length.toLocaleString()} of {data.total.toLocaleString()}. Narrow the range to see the rest.
+        </p>
+      )}
+      {!data ? (
+        <p className="empty">Loading…</p>
+      ) : rows.length === 0 ? (
+        <p className="empty">Nothing in this range.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description</th>
+                <th>Category</th>
+                <th className="num">Amount</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {rows.map((row, i) => (
+                <tr key={`${row.date}-${row.description}-${i}`}>
+                  <td>{row.date}</td>
+                  <td>{row.description}</td>
+                  <td>{row.category}</td>
+                  <td className={`num${row.amount < 0 ? ' up' : ''}`}>{money(row.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }

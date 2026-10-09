@@ -1,24 +1,22 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Filters } from './Filters'
-import { ComparePanel, MerchantsPanel, Metrics, MonthlyPanel, OverviewPanel, TimePanel, TransactionsPanel, TrendsPanel } from './panels'
+import { useEffect, useState } from 'react'
+import { Toolbar } from './Toolbar'
+import { Activity, SpendView } from './panels'
 import { BenefitsPanel } from './BenefitsPanel'
 import { getJson, type FilterState, type Meta } from './api'
 
-type Tab = 'overview' | 'merchants' | 'time' | 'trends' | 'monthly' | 'compare' | 'transactions' | 'benefits'
+type View = 'spend' | 'activity' | 'credits'
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'spend', label: 'Spending' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'credits', label: 'Credits' },
+]
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('overview')
+  const [view, setView] = useState<View>('spend')
   const [filters, setFilters] = useState<FilterState | null>(null)
-  const [filtersOpen, setFiltersOpen] = useState(false)
-
-  useEffect(() => {
-    document.body.style.overflow = filtersOpen ? 'hidden' : ''
-    return () => {
-      document.body.style.overflow = ''
-    }
-  }, [filtersOpen])
 
   useEffect(() => {
     getJson<Meta>('/api/meta')
@@ -32,7 +30,7 @@ export default function App() {
           month: 'All months',
           merchant: null,
           q: '',
-          bucket: 'D',
+          bucket: 'M',
         })
       })
       .catch((e) => setError(String(e)))
@@ -42,166 +40,57 @@ export default function App() {
     setFilters((f) => (f ? { ...f, ...next } : f))
   }
 
-  const crumbs = useMemo(() => {
-    if (!filters) return []
-    const parts: { label: string; clear: () => void }[] = [
-      {
-        label: 'All',
-        clear: () =>
-          patch({
-            merchant: null,
-            q: '',
-            selectedCategories: meta?.default_categories ?? filters.selectedCategories,
-            mode: 'include',
-          }),
-      },
-    ]
-    if (filters.mode === 'include' && filters.selectedCategories.length === 1) {
-      const cat = filters.selectedCategories[0]
-      parts.push({
-        label: cat,
-        clear: () => patch({ merchant: null, selectedCategories: meta?.default_categories ?? [] }),
-      })
-    } else if (filters.mode === 'include' && filters.selectedCategories.length > 1 && filters.selectedCategories.length < (meta?.categories.length ?? 0)) {
-      parts.push({
-        label: `${filters.selectedCategories.length} categories`,
-        clear: () => patch({ merchant: null, selectedCategories: meta?.default_categories ?? [] }),
-      })
-    }
-    if (filters.merchant) {
-      parts.push({
-        label: filters.merchant,
-        clear: () => patch({ merchant: null }),
-      })
-    } else if (filters.q.trim()) {
-      parts.push({
-        label: `search: ${filters.q.trim()}`,
-        clear: () => patch({ q: '' }),
-      })
-    }
-    return parts
-  }, [filters, meta])
-
   if (error) {
     return (
-      <div className="boot-error">
-        <h1>Finance Explorer</h1>
-        <p>Could not reach the API. Start the backend first:</p>
-        <pre>cd finances2/backend && ./venv/bin/uvicorn explorer.api:app --reload --port 8000</pre>
+      <div className="boot">
+        <h1>Statements</h1>
+        <p>The API isn’t running. Start it, then reload.</p>
+        <pre>cd finance-statements && make serve</pre>
         <p>{error}</p>
       </div>
     )
   }
 
   if (!meta || !filters) {
-    return <div className="boot-error">Loading…</div>
+    return (
+      <div className="boot">
+        <h1>Statements</h1>
+        <p>Loading…</p>
+      </div>
+    )
   }
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'merchants', label: 'Merchants' },
-    { id: 'time', label: 'Time' },
-    { id: 'trends', label: 'Trends' },
-    { id: 'monthly', label: 'Monthly' },
-    { id: 'compare', label: 'Compare' },
-    { id: 'benefits', label: 'Benefits' },
-    { id: 'transactions', label: 'Transactions' },
-  ]
-
   return (
-    <div className={`layout ${filtersOpen ? 'filters-open' : ''}`}>
-      {filtersOpen && (
-        <button
-          type="button"
-          className="filters-backdrop"
-          aria-label="Close filters"
-          onClick={() => setFiltersOpen(false)}
-        />
-      )}
-      <Filters
-        meta={meta}
-        filters={filters}
-        onChange={patch}
-        onClearDrill={() => patch({ merchant: null, q: '' })}
-        onClose={() => setFiltersOpen(false)}
-      />
-      <main className="main">
-        <header className="top">
-          <div className="top-lead">
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true" />
+          Statements
+        </div>
+        <nav className="nav" aria-label="Sections">
+          {VIEWS.map((item) => (
             <button
+              key={item.id}
               type="button"
-              className="filters-toggle"
-              onClick={() => setFiltersOpen((o) => !o)}
-              aria-expanded={filtersOpen}
+              className={view === item.id ? 'active' : ''}
+              aria-current={view === item.id ? 'page' : undefined}
+              onClick={() => setView(item.id)}
             >
-              Filters
-            </button>
-            <div>
-              <h1>Finance Explorer</h1>
-              <nav className="breadcrumbs" aria-label="Drill-down">
-                {crumbs.map((c, i) => (
-                  <span key={`${c.label}-${i}`}>
-                    {i > 0 && <span className="sep">→</span>}
-                    <button type="button" onClick={c.clear}>
-                      {c.label}
-                    </button>
-                  </span>
-                ))}
-              </nav>
-            </div>
-          </div>
-          <p className="muted meta-line">
-            {meta.row_count.toLocaleString()} rows · {meta.merchant_count} merchants
-          </p>
-        </header>
-
-        {tab !== 'benefits' && <Metrics filters={filters} />}
-
-        <div className="tabs" role="tablist">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              className={tab === t.id ? 'active' : ''}
-              onClick={() => setTab(t.id)}
-            >
-              {t.label}
+              {item.label}
             </button>
           ))}
+        </nav>
+        <p className="top-meta">
+          {meta.row_count.toLocaleString()} rows · {meta.merchant_count} merchants
+        </p>
+      </header>
+      {view !== 'credits' && <Toolbar meta={meta} filters={filters} onChange={patch} />}
+      <main className="main">
+        <div className="page">
+          {view === 'spend' && <SpendView filters={filters} meta={meta} onChange={patch} />}
+          {view === 'activity' && <Activity filters={filters} />}
+          {view === 'credits' && <BenefitsPanel />}
         </div>
-
-        {tab === 'overview' && (
-          <OverviewPanel
-            filters={filters}
-            onDrillCategory={(category) =>
-              patch({ mode: 'include', selectedCategories: [category], merchant: null })
-            }
-          />
-        )}
-        {tab === 'merchants' && (
-          <MerchantsPanel
-            filters={filters}
-            onDrillMerchant={(merchant) => patch({ merchant, q: '' })}
-          />
-        )}
-        {tab === 'time' && <TimePanel filters={filters} />}
-        {tab === 'trends' && (
-          <TrendsPanel
-            meta={meta}
-            filters={filters}
-            onDrillCategory={(category) =>
-              patch({ mode: 'include', selectedCategories: [category], merchant: null })
-            }
-          />
-        )}
-        {tab === 'monthly' && <MonthlyPanel filters={filters} />}
-        {tab === 'compare' && <ComparePanel filters={filters} />}
-        {tab === 'benefits' && <BenefitsPanel key="benefits-months-only" />}
-        {tab === 'transactions' && (
-          <TransactionsPanel filters={filters} meta={meta} onChange={patch} />
-        )}
       </main>
     </div>
   )
