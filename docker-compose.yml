@@ -1,0 +1,24 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./statements:/app/statements
+      - ./config:/app/config
+      - ./output:/app/output
+    environment:
+      FINANCES_STATEMENTS_DIR: /app/statements
+      FINANCES_CONFIG_DIR: /app/config
+      FINANCES_OUTPUT_DIR: /app/output
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - api

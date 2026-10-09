@@ -1,0 +1,10 @@
+.git
+**/venv/
+**/node_modules/
+**/__pycache__/
+**/.mplconfig/
+frontend/dist/
+output/
+examples/output/
+*.png
+.DS_Store

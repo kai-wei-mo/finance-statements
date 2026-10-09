@@ -1,0 +1,21 @@
+{
+  "Amazon": ["amazon"],
+  "Netflix": ["netflix"],
+  "Trader Joe's": ["trader joe"],
+  "Starbucks": ["starbucks"],
+  "Uber": ["uber"],
+  "Spotify": ["spotify"],
+  "Whole Foods": ["whole foods"],
+  "Local Coffee Co": ["local coffee"],
+  "American Express card fee": ["renewal membership fee"],
+  "AMEX Resy Credit": ["amex resy credit"],
+  "Dunkin' Donuts": ["dunkin"],
+  "Grubhub": ["grubhub"],
+  "Capital One Travel Portal": ["cot*"],
+  "Capital One member fee": ["capital one member fee"],
+  "Global Entry benefit (credit)": ["global entry benefit"],
+  "US Customs Trusted Traveler": ["uscustoms"],
+  "Chase annual fee": ["annual membership fee"],
+  "Chase Travel": ["chase travel"],
+  "DoorDash": ["doordash"]
+}

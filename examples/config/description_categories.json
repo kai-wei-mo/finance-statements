@@ -1,0 +1,21 @@
+{
+  "Amazon": "shopping/retail",
+  "Netflix": "subscriptions",
+  "Trader Joe's": "grocery",
+  "Starbucks": "restaurant",
+  "Uber": "transportation",
+  "Spotify": "subscriptions",
+  "Whole Foods": "grocery",
+  "Local Coffee Co": "restaurant",
+  "American Express card fee": "subscriptions",
+  "AMEX Resy Credit": "restaurant",
+  "Dunkin' Donuts": "restaurant",
+  "Grubhub": "food delivery",
+  "Capital One Travel Portal": "transportation",
+  "Capital One member fee": "subscriptions",
+  "Global Entry benefit (credit)": "transportation",
+  "US Customs Trusted Traveler": "transportation",
+  "Chase annual fee": "subscriptions",
+  "Chase Travel": "transportation",
+  "DoorDash": "food delivery"
+}
