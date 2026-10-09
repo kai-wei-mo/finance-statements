@@ -379,7 +379,7 @@ def cumulative_mtd(df: pd.DataFrame, month_name: str) -> dict[str, Any]:
         .sum()
         .reindex(idx, fill_value=0.0)
     )
-    # Match visualizer: use spend-positive amounts for cumulative spend view
+    # Credits do not reduce the cumulative spend total.
     spend_daily = daily.clip(lower=0)
     cumulative = spend_daily.cumsum()
     return {

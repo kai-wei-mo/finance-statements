@@ -1,6 +1,6 @@
 # finance-statements
 
-Normalize bank statement CSVs into one categorized ledger, then explore it with matplotlib charts or a FastAPI + React UI.
+Normalize bank statement CSVs into one categorized ledger, then explore it with a FastAPI + React UI.
 
 ## Layout
 
@@ -8,9 +8,9 @@ Normalize bank statement CSVs into one categorized ledger, then explore it with 
 |------|---------|
 | `statements/` | Drop bank exports here (`*.csv` / `*.CSV`). Optional `refunds/` and `replacements/`. |
 | `config/` | `description_renames.json` + `description_categories.json` (same keys). Optional `card_accounts.json` for anniversary dates. |
-| `output/` | Generated `statement.out.csv`, chart PNGs, and `benefits.json`. |
+| `output/` | Generated `statement.out.csv` and `benefits.json`. |
 | `examples/` | Synthetic statements + config for a quick dry run. |
-| `backend/` | Combine / visualize / API / `check_benefits.py`. |
+| `backend/` | Combine / API / `check_benefits.py`. |
 | `frontend/` | Vite + React explorer (including a Benefits tab). |
 
 Personal CSVs, mapping JSONs, and `output/` are gitignored. Copy the example JSON shapes from `examples/config/` when starting fresh.
@@ -30,12 +30,11 @@ npm install
 
 1. Put bank CSVs in `statements/` (filename stems: `chase-debit`, `chase-*`, `amex-*`, `c1-*`, `bilt-*`, `usbank-*`).
 2. Put mapping JSONs in `config/`.
-3. Combine, chart, check card credits, and run the API:
+3. Combine, check card credits, and run the API:
 
 ```bash
 cd backend
 ./venv/bin/python3 combine_statements.py
-./venv/bin/python3 visualizer.py
 ./venv/bin/python3 check_benefits.py
 ./venv/bin/uvicorn explorer.api:app --reload --port 8000
 ```
@@ -74,9 +73,6 @@ FINANCES_CONFIG_DIR=../examples/config \
 FINANCES_OUTPUT_DIR=../examples/output \
 ./venv/bin/python3 combine_statements.py
 
-FINANCES_OUTPUT_DIR=../examples/output \
-./venv/bin/python3 visualizer.py
-
 FINANCES_STATEMENTS_DIR=../examples/statements \
 FINANCES_CONFIG_DIR=../examples/config \
 FINANCES_OUTPUT_DIR=../examples/output \
@@ -88,26 +84,26 @@ FINANCES_OUTPUT_DIR=../examples/output \
 
 Then `cd frontend && npm run dev` as above.
 
-## Docker
-
-From the repo root (after `statements/` + `config/` are populated, or after combining examples into `output/`):
+## Make
 
 ```bash
-# Build + run API (:8000) and UI (:8080)
-docker compose up --build
-
-# Combine personal statements mounted into the API container
-docker compose run --rm api python combine_statements.py
-
-# Combine example fixtures baked into the image
-docker compose run --rm \
-  -e FINANCES_STATEMENTS_DIR=/app/examples/statements \
-  -e FINANCES_CONFIG_DIR=/app/examples/config \
-  -e FINANCES_OUTPUT_DIR=/app/examples/output \
-  api python combine_statements.py
-
-# Benefit redemption checklist
-docker compose run --rm api python check_benefits.py
+make            # combine + benefits, then serve locally
+make pipeline   # refresh output/ only
+make serve      # API :8000 and Vite :5173
+make seal       # combine + benefits, write ../homelab-core-infra/finance-statements/secret.yaml, kubeseal
 ```
 
-UI: http://localhost:8080 — API: http://localhost:8000.
+`make seal` needs `kubectl` + `kubeseal` pointed at the cluster. Commit only `sealed-finance-statements-data.yaml` in homelab-core-infra (plaintext `secret.yaml` is gitignored).
+
+## Docker / Kubernetes
+
+Single image for k8s (UI + API on :8000). Data is **not** baked in; mount pipeline outputs at `/app/output`.
+
+```bash
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -t kaiweimo/finance-statements:0.1.0 \
+  --push .
+```
+
+Private ingress lives in `homelab-core-infra` at **https://statements.home.chaewon.io**.

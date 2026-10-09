@@ -343,7 +343,7 @@ statements/replacements/**
 config/description_categories.json
 config/description_renames.json
 
-# Combined ledger and charts
+# Combined ledger and benefits report
 output/**
 !output/.gitkeep
 examples/output/**
@@ -353,5 +353,3 @@ examples/output/**
 !statements/.gitkeep
 !config/.gitkeep
 
-# Matplotlib local cache
-backend/.mplconfig/

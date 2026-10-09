@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sys
+from datetime import date as date_cls
 from pathlib import Path
 from typing import Annotated
 
@@ -10,7 +12,6 @@ import pandas as pd
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-# Allow `uvicorn explorer.api:app` from finances2/backend
 _BACKEND = Path(__file__).resolve().parent.parent
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
@@ -18,7 +19,8 @@ if str(_BACKEND) not in sys.path:
 from benefits.report import build_report  # noqa: E402
 from data_loader import DataLoader  # noqa: E402
 from explorer import aggregates as agg  # noqa: E402
-from paths import OUTPUT_CSV  # noqa: E402
+from explorer.spa import mount_spa  # noqa: E402
+from paths import OUTPUT_CSV, OUTPUT_DIR, STATEMENTS_DIR  # noqa: E402
 
 DEFAULT_CSV = OUTPUT_CSV
 
@@ -94,6 +96,11 @@ EndQ = Annotated[str | None, Query(description="End date YYYY-MM-DD")]
 MonthQ = Annotated[str | None, Query(description="Month name e.g. July 2026")]
 MerchantQ = Annotated[str | None, Query(description="Exact merchant/description")]
 SearchQ = Annotated[str | None, Query(description="Substring search on description")]
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
 
 
 @app.get("/api/meta")
@@ -261,7 +268,7 @@ def api_cumulative_mtd(
     q: SearchQ = None,
 ):
     filtered = _filtered(categories, exclude_categories, None, None, None, merchant, q)
-    # Exclude payroll like monthly visualizer non-category charts
+    # Payroll is income, not spend, on the cumulative series.
     filtered = filtered[~agg.is_payroll(filtered["Category"])]
     return agg.cumulative_mtd(filtered, month)
 
@@ -353,10 +360,31 @@ def api_transactions(
     )
 
 
+def _has_raw_statements() -> bool:
+    return any(STATEMENTS_DIR.glob("*.csv")) or any(STATEMENTS_DIR.glob("*.CSV"))
+
+
 @app.get("/api/benefits")
 def api_benefits(as_of: str | None = Query(default=None, description="YYYY-MM-DD")):
-    """Credit-card benefit redemption checklist from raw statement CSVs."""
-    from datetime import date as date_cls
+    """Credit-card benefit redemption checklist.
 
+    Recomputes from raw CSVs when they are present (local pipeline). In
+    Kubernetes the pod only has pipeline outputs, so this serves
+    ``output/benefits.json`` from the mounted secret.
+    """
     today = date_cls.fromisoformat(as_of) if as_of else date_cls.today()
-    return build_report(today=today)
+    if _has_raw_statements():
+        return build_report(today=today)
+    cached = OUTPUT_DIR / "benefits.json"
+    if cached.is_file():
+        return json.loads(cached.read_text(encoding="utf-8"))
+    return {
+        "as_of": today.isoformat(),
+        "facts_checked": None,
+        "warnings": ["No benefits.json or raw statements available"],
+        "cards": [],
+        "summary": {"used": 0, "cap": 0},
+    }
+
+
+mount_spa(app)

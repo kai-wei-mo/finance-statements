@@ -4,7 +4,7 @@ Defaults (relative to repository root)::
 
     statements/   bank CSV drop-in
     config/       description_renames.json, description_categories.json
-    output/       statement.out.csv, visualizations/
+    output/       statement.out.csv, benefits.json
 
 Override with environment variables (absolute or relative paths)::
 
@@ -38,6 +38,5 @@ OUTPUT_DIR = _dir_from_env("FINANCES_OUTPUT_DIR", REPO_ROOT / "output")
 REFUNDS_DIR = STATEMENTS_DIR / "refunds"
 REPLACEMENTS_DIR = STATEMENTS_DIR / "replacements"
 OUTPUT_CSV = OUTPUT_DIR / "statement.out.csv"
-VISUALIZATIONS_DIR = OUTPUT_DIR / "visualizations"
 RENAME_MAP_PATH = CONFIG_DIR / "description_renames.json"
 CATEGORY_MAP_PATH = CONFIG_DIR / "description_categories.json"
