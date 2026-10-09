@@ -102,7 +102,7 @@ Single image for k8s (UI + API on :8000). Data is **not** baked in; mount pipeli
 ```bash
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
-  -t kaiweimo/finance-statements:0.1.0 \
+  -t kaiweimo/finance-statements:0.2.0 \
   --push .
 ```
 
