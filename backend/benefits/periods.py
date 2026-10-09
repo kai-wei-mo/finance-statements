@@ -141,7 +141,7 @@ def periods_for(
     if cadence == "once":
         if not once_start or not once_end:
             return []
-        # Only include if it overlaps coverage.
+        # overlap
         if once_end < coverage_start or once_start > coverage_end:
             return []
         return [once_period(once_start, once_end)]

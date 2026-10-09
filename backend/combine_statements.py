@@ -310,7 +310,8 @@ def parse_usbank(path: Path) -> list[Row]:
             dcf = desc.casefold()
             if _skip_global_noise_description(desc):
                 continue
-            if any(s in dcf for s in USBANK_SKIP_DESCRIPTION_SUBSTRINGS):
+            dcf_norm = " ".join(dcf.split())
+            if any(s in dcf_norm for s in USBANK_SKIP_DESCRIPTION_SUBSTRINGS):
                 continue
             rows.append(
                 Row(
