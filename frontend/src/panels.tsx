@@ -276,18 +276,35 @@ function TimeChart({ filters }: { filters: FilterState }) {
             y: monthPoints.map((p) => p.amount),
             marker: { color: '#1e4d3a' },
             hovertemplate: '%{x}<br>$%{y:,.0f}<extra></extra>',
+            showlegend: false,
           },
           {
             type: 'scatter',
+            name: 'Average',
             mode: 'lines',
             x: monthPoints.map((p) => p.date),
             y: monthPoints.map(() => monthStats.avg),
-            line: { color: 'rgba(28,25,22,0.35)', width: 1.5, dash: 'dot' },
-            hovertemplate: 'Avg $%{y:,.0f}<extra></extra>',
-            showlegend: false,
+            line: { color: 'rgba(28,25,22,0.45)', width: 1.5, dash: 'dot' },
+            hovertemplate: 'Average $%{y:,.0f}<extra></extra>',
+          },
+          {
+            type: 'scatter',
+            name: 'Median',
+            mode: 'lines',
+            x: monthPoints.map((p) => p.date),
+            y: monthPoints.map(() => monthStats.median),
+            line: { color: '#8a5a12', width: 1.5, dash: 'dash' },
+            hovertemplate: 'Median $%{y:,.0f}<extra></extra>',
           },
         ]}
-        layout={{ ...layoutBase, xaxis: { tickangle: -35 }, yaxis: { tickformat: '$,.0f', rangemode: 'tozero' }, showlegend: false }}
+        layout={{
+          ...layoutBase,
+          margin: { l: 52, r: 16, t: 8, b: 72 },
+          xaxis: { tickangle: -35 },
+          yaxis: { tickformat: '$,.0f', rangemode: 'tozero' },
+          legend: { orientation: 'h', y: -0.35 },
+          showlegend: true,
+        }}
         config={{ displayModeBar: false, responsive: true }}
         useResizeHandler
         style={{ width: '100%' }}
