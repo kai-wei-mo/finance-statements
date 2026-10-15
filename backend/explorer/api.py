@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 from datetime import date as date_cls
 from pathlib import Path
@@ -98,9 +100,24 @@ MerchantQ = Annotated[str | None, Query(description="Exact merchant/description"
 SearchQ = Annotated[str | None, Query(description="Substring search on description")]
 
 
+def _image_version() -> str | None:
+    raw = os.environ.get("APP_VERSION", "").strip()
+    if not raw:
+        return None
+    body = raw[1:] if raw[:1] in {"v", "V"} else raw
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", body):
+        return None
+    return f"v{body}"
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
+
+
+@app.get("/api/version")
+def api_version():
+    return {"version": _image_version()}
 
 
 @app.get("/api/meta")

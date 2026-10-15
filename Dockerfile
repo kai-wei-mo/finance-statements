@@ -17,10 +17,12 @@ COPY --from=frontend /web/dist /app/frontend/dist
 
 WORKDIR /app/backend
 
+ARG APP_VERSION=
 ENV FINANCES_STATEMENTS_DIR=/app/statements \
     FINANCES_CONFIG_DIR=/app/config \
     FINANCES_OUTPUT_DIR=/app/output \
     FINANCES_STATIC_DIR=/app/frontend/dist \
+    APP_VERSION=${APP_VERSION} \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8000
@@ -29,5 +31,6 @@ CMD ["uvicorn", "explorer.api:app", "--host", "0.0.0.0", "--port", "8000"]
 
 # docker buildx build \
 #   --platform linux/amd64,linux/arm64 \
-#   -t kaiweimo/finance-statements:0.2.1 \
+#   --build-arg APP_VERSION=0.2.2 \
+#   -t kaiweimo/finance-statements:0.2.2 \
 #   --push .

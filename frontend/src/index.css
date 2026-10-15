@@ -684,3 +684,28 @@ tr.clickable {
     align-items: flex-start;
   }
 }
+
+.build-tag {
+  position: fixed;
+  left: 0.9rem;
+  bottom: 0.65rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.gh-link {
+  display: flex;
+  color: inherit;
+  pointer-events: auto;
+}
+
+.gh-link:hover {
+  color: var(--ink);
+}
