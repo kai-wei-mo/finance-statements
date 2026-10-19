@@ -32,5 +32,5 @@ CMD ["uvicorn", "explorer.api:app", "--host", "0.0.0.0", "--port", "8000"]
 # docker buildx build \
 #   --platform linux/amd64,linux/arm64 \
 #   --build-arg APP_VERSION=0.2.2 \
-#   -t kaiweimo/finance-statements:0.2.2 \
+#   -t harbor.home.chaewon.io/kaiweimo/finance-statements:0.2.2 \
 #   --push .
