@@ -1,15 +1,6 @@
-# Oneshot local run: refresh the ledger, then serve API + UI.
-#   make            combine, check benefits, then serve
-#   make pipeline   refresh output/ only (statement.out.csv + benefits.json)
-#   make serve      API :8000 and UI :5173 (Ctrl-C stops both)
-#   make seal       refresh ledger + benefits, write homelab secret.yaml, kubeseal
-#
-# UI:  http://127.0.0.1:5173
-# API: http://127.0.0.1:8000
-
 PYTHON ?= python3
-API_PORT ?= 8000
-WEB_PORT ?= 5173
+API_PORT ?= 8000  # API: http://127.0.0.1:8000
+WEB_PORT ?= 5173  # UI:  http://127.0.0.1:5173
 
 CORE_INFRA ?= $(abspath ../homelab-core-infra)
 SEAL_DIR ?= $(CORE_INFRA)/finance-statements
@@ -70,3 +61,12 @@ seal: combine benefits
 		> "$(SEAL_DIR)/sealed-$(SECRET_NAME).yaml"
 	@echo "Wrote $(SEAL_DIR)/secret.yaml (gitignored)"
 	@echo "Wrote $(SEAL_DIR)/sealed-$(SECRET_NAME).yaml"
+
+IMAGE ?= harbor.home.chaewon.io/kaiweimo/finance-statements:dev
+
+.PHONY: docker docker-run
+docker:
+	docker build -t $(IMAGE) .
+
+docker-run: docker
+	docker run --rm -p 127.0.0.1:$(API_PORT):8000 $(if $(wildcard output/.),-v $(CURDIR)/output:/app/output:ro,) $(IMAGE)
